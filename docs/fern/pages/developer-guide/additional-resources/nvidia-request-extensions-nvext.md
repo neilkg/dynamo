@@ -294,7 +294,7 @@ curl -fsSG "$FRONTEND/v1/monitor_scores" \
   --data-urlencode "rid=$(jq -r .rid <<< "$HANDLE")" -d scope=output -d since=0
 ```
 
-Use `scope=input` for prompt scores if enabled, or add `-N -d stream=true` for SSE. Resume with the returned `cursor` as `since` for the same scope. If the worker fails, Dynamo cannot migrate that scored attempt. A request that finishes without the requested handle returns an error. Authorize reads at the gateway and keep handles out of public logs.
+Use `scope=input` for prompt scores if enabled, or add `-N -d stream=true` for SSE. Resume with the returned `cursor` as `since` for the same scope. If the worker fails, Dynamo cannot migrate that scored attempt. With SGLang scorer discovery enabled, an empty pool returns `monitor_scores_handle: null` and generation continues. A worker that omits the requested field still returns an error. Authorize reads at the gateway and keep handles out of public logs.
 
 ### Detailed Finish Reason
 

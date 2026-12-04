@@ -75,7 +75,7 @@ where
             if !seen && let Some(data) = &frame.data {
                 let (nvext, finished) = fields(data);
                 seen = nvext.as_ref().and_then(|ext| ext.get("monitor_scores_handle"))
-                    .is_some_and(|h| ["owner", "rid"].iter().all(|k|
+                    .is_some_and(|h| h.is_null() || ["owner", "rid"].iter().all(|k|
                         h[*k].as_str().is_some_and(|v| !v.is_empty())));
                 if finished && !seen {
                     break;
@@ -114,6 +114,11 @@ mod tests {
         .await;
         assert_eq!(delivered.len(), 2);
         assert!(delivered.iter().all(Annotated::is_ok));
+        let unavailable = json!({"monitor_scores_handle": null});
+        let frames = require_handle(source(vec![(Some(unavailable), true)]), true, fields)
+            .collect::<Vec<_>>()
+            .await;
+        assert!(frames.last().unwrap().is_ok());
         for terminal in [false, true] {
             let legacy = || source(vec![(None, terminal)]);
             let frames = require_handle(legacy(), true, fields)

@@ -7,6 +7,8 @@ from typing import Any
 from dynamo.health_check import HEALTH_CHECK_KEY
 from dynamo.llm.exceptions import InvalidArgument
 
+UNSCORED_OWNER = "unscored"
+
 
 def request_cache_salt(request: Mapping[str, Any]) -> str | None:
     """Return the first non-empty cache salt, preferring resolved routing hints."""
@@ -37,6 +39,10 @@ def scorer_owner_kwargs(server_args: Any, request: Mapping[str, Any]) -> dict[st
             return {}
         raise InvalidArgument("Named scorer workers require a frontend-selected owner")
     owner = assignment.get("owner") if isinstance(assignment, Mapping) else None
-    if not isinstance(owner, str) or not owners or owner not in owners:
+    if (
+        not isinstance(owner, str)
+        or not owners
+        or (owner != UNSCORED_OWNER and owner not in owners)
+    ):
         raise InvalidArgument("Selected scorer owner is not configured on this worker")
     return {"scorer_owner": owner}

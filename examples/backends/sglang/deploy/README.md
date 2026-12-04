@@ -92,9 +92,9 @@ For an autoscaling pool, reserve each scorer's HTTP and feature addresses in the
    python -m dynamo.sglang.register_scorer --score-http 10.0.0.7:8001
    ```
 2. Every frontend selects among the registered slots. A session can change owners on its next request when membership changes. Requests already admitted keep their owner. New compute workers use the same inventory and register through the usual worker lifecycle.
-3. To drain, stop the registrar with SIGTERM and keep the scorer serving. Allow discovery to converge and previously admitted requests to finish generating and exporting scores, then keep the scorer alive through its result retention window. Keep the worker-local default scorer available for engine health checks.
+3. To drain, stop the registrar with SIGTERM and keep the scorer serving. Allow discovery to converge and previously admitted requests to finish generating and exporting scores, then keep the scorer alive through its result retention window.
 
-An empty active pool rejects new scored work. A restarted scorer gets a fresh cache namespace. Its previous results and recurrent state remain lost. Adding a destination outside the reserved inventory still requires updating worker and frontend configuration.
+With zero eligible scorers, generation continues. If the client requests a score handle, the response includes `nvext.monitor_scores_handle: null`. That attempt stays unscored; new requests resume scoring after a scorer registers. Use workers with support for the trusted `unscored` route before enabling discovery. A restarted scorer gets a fresh cache namespace. Its previous results and recurrent state remain lost. Adding a destination outside the reserved inventory still requires updating worker and frontend configuration.
 
 ## CRD Structure
 

@@ -390,7 +390,7 @@ where
             &mut preprocessed_request,
             session_affinity.as_ref().map(SessionAffinityId::as_str),
             self.scorer_membership.as_ref(),
-        )?;
+        );
         let retries = self.retry_limit(&preprocessed_request);
         let retry_manager = RetryManager::build(
             engine_ctx,

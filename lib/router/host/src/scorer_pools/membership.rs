@@ -195,37 +195,47 @@ mod tests {
                 }))
                 .build()
                 .unwrap();
-            pools.admit_with_membership(model, &mut req, Some("session"), Some(&membership))?;
-            Ok::<_, anyhow::Error>(req)
+            pools.admit_with_membership(model, &mut req, Some("session"), Some(&membership));
+            req
+        };
+        let assert_unscored = || {
+            let req = admit("beam", "a");
+            let assignment = req.scorer_assignment.unwrap();
+            assert_eq!(assignment.owner, "unscored");
+            assert_eq!(assignment.cache_salt.as_deref(), Some("a"));
+            assert_eq!(
+                req.routing.unwrap().cache_namespace.as_deref(),
+                Some("sglang-scorer-v1:unscored:a")
+            );
         };
         tokio::time::timeout(Duration::from_secs(5), async {
             rx.changed().await.unwrap();
-            assert!(admit("beam", "a").is_err());
-            assert!(admit("other", "a").unwrap().scorer_assignment.is_none());
+            assert_unscored();
+            assert!(admit("other", "a").scorer_assignment.is_none());
             let old = "00000000000000000000000000000001";
             let new = "00000000000000000000000000000002";
             register("untrusted", old).await.unwrap();
             rx.changed().await.unwrap();
-            assert!(admit("beam", "a").is_err());
+            assert_unscored();
             let registration = register(&owner, old).await.unwrap();
             rx.changed().await.unwrap();
-            let assigned = admit("beam", "a").unwrap();
+            let assigned = admit("beam", "a");
             let salt = assigned.routing.unwrap().cache_namespace.unwrap();
             assert_eq!(
                 salt,
                 format!("sglang-scorer-v1:{owner}:scorer-instance-v1:{old}:a")
             );
             assert_ne!(
-                admit("beam", "b").unwrap().routing.unwrap().cache_namespace,
+                admit("beam", "b").routing.unwrap().cache_namespace,
                 Some(salt.clone())
             );
             register(&owner, new).await.unwrap();
             rx.changed().await.unwrap();
-            assert!(admit("beam", "a").is_err()); // Conflicting live incarnations.
+            assert_unscored(); // Conflicting live incarnations.
             discovery.unregister(registration).await.unwrap();
             rx.changed().await.unwrap();
             assert_ne!(
-                admit("beam", "a").unwrap().routing.unwrap().cache_namespace,
+                admit("beam", "a").routing.unwrap().cache_namespace,
                 Some(salt)
             );
             assert_eq!(assigned.scorer_assignment.unwrap().owner, owner);
