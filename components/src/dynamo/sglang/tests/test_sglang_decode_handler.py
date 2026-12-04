@@ -3296,7 +3296,7 @@ async def test_disagg_parallel_sampling_rejected_before_handoff(handler_type, pa
         (DisaggregationMode.DECODE, 1, True),
     ],
 )
-@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("named", [False, True, "unscored"])
 async def test_supported_sampling_reaches_engine(mode, n, scores, named, monkeypatch):
     """Allow aggregated parallel sampling and disaggregated single sampling."""
     handler = _new_decode_handler()
@@ -3342,6 +3342,8 @@ async def test_supported_sampling_reaches_engine(mode, n, scores, named, monkeyp
         handler.config.server_args.activation_monitor_sidecar_owners = {
             owner: "tcp://scorer:5557"
         }
+        if named == "unscored":
+            owner = "unscored"
         request["scorer_assignment"] = {"owner": owner}
         request["routing"] = {"cache_salt": f"sglang-scorer-v1:{owner}:"}
     if scores:
@@ -3361,9 +3363,6 @@ async def test_supported_sampling_reaches_engine(mode, n, scores, named, monkeyp
     outputs = [output async for output in handler.generate(request, context)]
 
     kwargs = handler.engine.async_generate.await_args.kwargs
-    handles = [
-        out.get("engine_data", {}).get("monitor_scores_handle") for out in outputs
-    ]
     if scores:
         assert [out["token_ids"] for out in outputs] == (
             [[41], [42]] if mode == DisaggregationMode.AGGREGATED else [[]]
@@ -3374,10 +3373,16 @@ async def test_supported_sampling_reaches_engine(mode, n, scores, named, monkeyp
         if mode == DisaggregationMode.DECODE:
             expected_rid = handoff_id.hex
             assert kwargs["rid"] != expected_rid
-        assert handles.pop(0) == {"owner": owner, "rid": expected_rid}
+        expected = (
+            None if named == "unscored" else {"owner": owner, "rid": expected_rid}
+        )
+        assert outputs[0]["engine_data"]["monitor_scores_handle"] == expected
+    remaining = outputs[1:] if scores else outputs
+    assert all(
+        "monitor_scores_handle" not in out.get("engine_data", {}) for out in remaining
+    )
     assert kwargs.get("scorer_owner") == (owner if named else None)
     assert "cache_salt" not in kwargs
-    assert all(handle is None for handle in handles)
     assert [out["index"] for out in outputs if out.get("finish_reason")] == list(
         range(n)
     )

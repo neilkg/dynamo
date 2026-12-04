@@ -7,6 +7,9 @@ use std::{
     sync::LazyLock,
 };
 
+mod membership;
+pub use membership::Membership;
+
 use anyhow::{Context, Result, ensure};
 use blake2::{Blake2s, Digest, digest::consts::U16};
 use dynamo_frontend_protocols::worker::preprocessor::{PreprocessedRequest, ScorerAssignment};
@@ -117,19 +120,47 @@ impl Pools {
     }
 
     pub fn admit(&self, model: &str, request: &mut PreprocessedRequest, session: Option<&str>) {
-        if let Some(owners) = self.by_model.get(model) {
-            let routing = request.routing.get_or_insert_default();
-            let cache_salt = routing.cache_namespace.take();
-            let owner = select_owner(owners, model, cache_salt.as_deref(), session);
-            routing.cache_namespace = Some(format!(
-                "sglang-scorer-v1:{owner}:{}",
-                cache_salt.as_deref().unwrap_or_default()
-            ));
-            request.scorer_assignment = Some(ScorerAssignment {
-                owner: owner.clone(),
-                cache_salt,
-            });
-        }
+        self.admit_with_membership(model, request, session, None);
+    }
+
+    pub(crate) fn admit_with_membership(
+        &self,
+        model: &str,
+        request: &mut PreprocessedRequest,
+        session: Option<&str>,
+        membership: Option<&Membership>,
+    ) {
+        let Some(configured) = self.by_model.get(model) else {
+            return;
+        };
+        let routing = request.routing.get_or_insert_default();
+        let mut cache_salt = routing.cache_namespace.take();
+        let active = membership.map(Membership::active);
+        let owner: &str = match active.as_deref() {
+            None => select_owner(configured, model, cache_salt.as_deref(), session),
+            Some(view) => match view.by_model.get(model).filter(|owners| !owners.is_empty()) {
+                Some(owners) => {
+                    let owner = select_owner(owners, model, cache_salt.as_deref(), session);
+                    // Each incarnation starts with empty recurrent history.
+                    cache_salt = Some(format!(
+                        "scorer-instance-v1:{}:{}",
+                        view.instances[owner],
+                        cache_salt.as_deref().unwrap_or_default()
+                    ));
+                    owner
+                }
+                // A reserved SGLang route, outside the space of hashed scorer IDs.
+                None => "unscored",
+            },
+        };
+        routing.cache_namespace = Some(format!(
+            "sglang-scorer-v1:{owner}:{}",
+            cache_salt.as_deref().unwrap_or_default()
+        ));
+        request.scorer_assignment = Some(ScorerAssignment {
+            owner: owner.to_owned(),
+            cache_salt,
+        });
     }
 }
 
