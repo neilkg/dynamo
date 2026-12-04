@@ -260,6 +260,7 @@ pub struct Migration {
     metrics: Arc<Metrics>,
     /// A request migrates only when it carries a [`RequestContinuation`](dynamo_frontend_protocols::request_state::migration::RequestContinuation).
     requires_continuation: bool,
+    scorer_membership: Option<crate::scorer_pools::Membership>,
 }
 
 impl Migration {
@@ -281,6 +282,7 @@ impl Migration {
             model_name: Arc::new(model_name),
             metrics,
             requires_continuation: false,
+            scorer_membership: None,
         })
     }
 
@@ -293,12 +295,24 @@ impl Migration {
         max_seq_len: Option<u32>,
         metrics: Arc<Metrics>,
     ) -> Arc<Self> {
+        Self::for_pipeline(mdc, migration_limit, max_seq_len, metrics, true, None)
+    }
+
+    pub fn for_pipeline(
+        mdc: &ModelDeploymentCard,
+        migration_limit: u32,
+        max_seq_len: Option<u32>,
+        metrics: Arc<Metrics>,
+        requires_continuation: bool,
+        scorer_membership: Option<crate::scorer_pools::Membership>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             migration_limit,
             max_seq_len,
             model_name: Arc::new(mdc.display_name.clone()),
             metrics,
-            requires_continuation: true,
+            requires_continuation,
+            scorer_membership,
         })
     }
 
@@ -371,11 +385,12 @@ where
             .get_optional::<SessionAffinityId>(SESSION_AFFINITY_CONTEXT_KEY)
             .map_err(Error::msg)?
             .map(|session_id| session_id.as_ref().clone());
-        crate::scorer_pools::configured_pools()?.admit(
+        crate::scorer_pools::configured_pools()?.admit_with_membership(
             &self.model_name,
             &mut preprocessed_request,
             session_affinity.as_ref().map(SessionAffinityId::as_str),
-        );
+            self.scorer_membership.as_ref(),
+        )?;
         let retries = self.retry_limit(&preprocessed_request);
         let retry_manager = RetryManager::build(
             engine_ctx,
@@ -1586,6 +1601,7 @@ mod tests {
             model_name: Arc::new(TEST_MODEL.to_string()),
             metrics: Arc::new(Metrics::new()),
             requires_continuation: true,
+            scorer_membership: None,
         };
         let mut request = create_mock_request(1);
         assert_eq!(migration.retry_limit(&request), 0);

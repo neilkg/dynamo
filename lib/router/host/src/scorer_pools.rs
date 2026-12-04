@@ -7,6 +7,9 @@ use std::{
     sync::LazyLock,
 };
 
+mod membership;
+pub use membership::Membership;
+
 use anyhow::{Context, Result, ensure};
 use blake2::{Blake2s, Digest, digest::consts::U16};
 use dynamo_frontend_protocols::worker::preprocessor::{PreprocessedRequest, ScorerAssignment};
@@ -117,19 +120,56 @@ impl Pools {
     }
 
     pub fn admit(&self, model: &str, request: &mut PreprocessedRequest, session: Option<&str>) {
-        if let Some(owners) = self.by_model.get(model) {
-            let routing = request.routing.get_or_insert_default();
-            let cache_salt = routing.cache_namespace.take();
-            let owner = select_owner(owners, model, cache_salt.as_deref(), session);
-            routing.cache_namespace = Some(format!(
-                "sglang-scorer-v1:{owner}:{}",
+        self.admit_with_membership(model, request, session, None)
+            .expect("static pools are nonempty at startup");
+    }
+
+    pub(crate) fn admit_with_membership(
+        &self,
+        model: &str,
+        request: &mut PreprocessedRequest,
+        session: Option<&str>,
+        membership: Option<&Membership>,
+    ) -> Result<()> {
+        let Some(configured) = self.by_model.get(model) else {
+            return Ok(());
+        };
+        let active = membership.map(Membership::active);
+        let owners = match &active {
+            None => configured,
+            Some(view) => view
+                .by_model
+                .get(model)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    dynamo_error::DynamoError::builder()
+                        .class(dynamo_error::ErrorClass::WorkerUnavailable)
+                        .message(format!(
+                            "No registered monitor scorer is available for {model}"
+                        ))
+                        .build()
+                })?,
+        };
+        let routing = request.routing.get_or_insert_default();
+        let mut cache_salt = routing.cache_namespace.take();
+        let owner = select_owner(owners, model, cache_salt.as_deref(), session);
+        if let Some(view) = active.as_deref() {
+            // A restarted scorer has no recurrent history for its previous incarnation's KV.
+            cache_salt = Some(format!(
+                "scorer-instance-v1:{}:{}",
+                view.instances[owner],
                 cache_salt.as_deref().unwrap_or_default()
             ));
-            request.scorer_assignment = Some(ScorerAssignment {
-                owner: owner.clone(),
-                cache_salt,
-            });
         }
+        routing.cache_namespace = Some(format!(
+            "sglang-scorer-v1:{owner}:{}",
+            cache_salt.as_deref().unwrap_or_default()
+        ));
+        request.scorer_assignment = Some(ScorerAssignment {
+            owner: owner.clone(),
+            cache_salt,
+        });
+        Ok(())
     }
 }
 

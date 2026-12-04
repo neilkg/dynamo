@@ -28,6 +28,7 @@ use dynamo_preprocessor::backend::Backend;
 use dynamo_router_host::{
     EncoderRouter, KvRouter, PrefillRouter, RoutingHost,
     migration::Migration,
+    scorer_pools::Membership,
     session_affinity::{SessionAffinityMode, create_affinity_coordinator},
 };
 use dynamo_runtime::{
@@ -73,6 +74,7 @@ pub struct PreprocessedRouting {
         ServiceEngine<SingleIn<PreprocessedRequest>, ManyOut<Annotated<LLMEngineOutput>>>,
     prefill_router: Arc<PrefillRouter>,
     encoder_router: Arc<EncoderRouter>,
+    scorer_membership: Option<Membership>,
 }
 
 async fn wait_for_min_initial_workers(
@@ -288,6 +290,7 @@ pub(super) async fn build_preprocessed_routing_with_session_affinity_mode(
     }
     let backend_engine: ServiceEngine<_, _> = routing_host;
     Ok(PreprocessedRouting {
+        scorer_membership: Membership::configured(client)?,
         backend_engine,
         prefill_router,
         encoder_router,
@@ -318,8 +321,15 @@ impl PreprocessedRouting {
         let frontend = SegmentSource::<SingleIn<Req>, ManyOut<Annotated<Resp>>>::new();
         let preprocessor_op = preprocessor.into_operator();
         let token_backend = Backend::from_tokenizer(tokenizer).into_operator();
-        let migration = Migration::from_mdc(card, migration_limit, migration_max_seq_len, metrics)
-            .into_operator_for::<BackendOutput>();
+        let migration = Migration::for_pipeline(
+            card,
+            migration_limit,
+            migration_max_seq_len,
+            metrics,
+            false,
+            self.scorer_membership.clone(),
+        )
+        .into_operator_for::<BackendOutput>();
         let prefill_op = self.prefill_router.into_operator();
         let encoder_op = self.encoder_router.into_operator();
         let backend = ServiceBackend::from_engine(self.backend_engine.clone());
@@ -357,11 +367,14 @@ impl PreprocessedRouting {
             SingleIn<PreprocessedRequest>,
             ManyOut<Annotated<LLMEngineOutput>>,
         >::new();
-        let migration = if requires_continuation {
-            Migration::requiring_continuation(card, migration_limit, migration_max_seq_len, metrics)
-        } else {
-            Migration::from_mdc(card, migration_limit, migration_max_seq_len, metrics)
-        }
+        let migration = Migration::for_pipeline(
+            card,
+            migration_limit,
+            migration_max_seq_len,
+            metrics,
+            requires_continuation,
+            self.scorer_membership.clone(),
+        )
         .into_operator_for::<LLMEngineOutput>();
         let prefill_op = self.prefill_router.into_operator();
         let encoder_op = self.encoder_router.into_operator();

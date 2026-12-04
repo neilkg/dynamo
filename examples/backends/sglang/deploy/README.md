@@ -83,6 +83,19 @@ For native HTTP re-prefill after retraction, both roles need the same `SGLANG_SC
 
 Add new destinations to workers before enabling them on frontends. To retire a scorer, stop assigning new requests to it and keep a frontend read route until retained scores expire. A scorer restart or history eviction can make cached-prefix scores unavailable. See [Request and read scores](../../../../docs/fern/pages/developer-guide/additional-resources/nvidia-request-extensions-nvext.md#activation-monitor-scores).
 
+### Add or drain scorer capacity at runtime
+
+For an autoscaling pool, reserve each scorer's HTTP and feature addresses in the inventory above. Use one stable address per scorer (for example, one Kubernetes Service per slot). Set `DYN_SGLANG_SCORER_DISCOVERY=1` on every frontend. Fixed pools use the full inventory by default.
+
+1. Start the scorer on a reserved slot. Once its health check passes, run a registrar with the same Dynamo namespace and discovery backend as the workers:
+   ```bash
+   python -m dynamo.sglang.register_scorer --score-http 10.0.0.7:8001
+   ```
+2. Every frontend selects among the registered slots. A session can change owners on its next request when membership changes. Requests already admitted keep their owner. New compute workers use the same inventory and register through the usual worker lifecycle.
+3. To drain, stop the registrar with SIGTERM and keep the scorer serving. Allow discovery to converge and previously admitted requests to finish generating and exporting scores, then keep the scorer alive through its result retention window. Keep the worker-local default scorer available for engine health checks.
+
+An empty active pool rejects new scored work. A restarted scorer gets a fresh cache namespace. Its previous results and recurrent state remain lost. Adding a destination outside the reserved inventory still requires updating worker and frontend configuration.
+
 ## CRD Structure
 
 All templates use the **DynamoGraphDeployment** CRD:

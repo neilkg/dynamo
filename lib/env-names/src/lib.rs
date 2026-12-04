@@ -309,6 +309,9 @@ pub mod llm {
     /// Per-model lists of advertised scorer IP:HTTP-port addresses for SGLang request admission and score reads.
     pub const DYN_SGLANG_SCORER_POOLS: &str = "DYN_SGLANG_SCORER_POOLS";
 
+    /// Select only live registrations from the configured SGLang scorer inventory.
+    pub const DYN_SGLANG_SCORER_DISCOVERY: &str = "DYN_SGLANG_SCORER_DISCOVERY";
+
     /// Map from worker score owner names to private HTTP(S) scorer origins.
     pub const DYN_MONITOR_SCORES_ENDPOINTS: &str = "DYN_MONITOR_SCORES_ENDPOINTS";
 
@@ -1121,6 +1124,7 @@ mod tests {
             llm::DYN_BATCH_FILE_TRANSFER_TIMEOUT_SECS,
             llm::DYN_MONITOR_SCORES_ENDPOINTS,
             llm::DYN_SGLANG_SCORER_POOLS,
+            llm::DYN_SGLANG_SCORER_DISCOVERY,
             llm::DYN_HTTP_LISTEN_BACKLOG,
             llm::DYN_HTTP_GRACEFUL_SHUTDOWN_TIMEOUT_SECS,
             llm::DYN_HTTP_WRITE_IDLE_TIMEOUT_SECS,
